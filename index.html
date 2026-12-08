@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>誕生日メモ</title>
+<meta name="description" content="誕生日と命日を記録して、次に来る日までの日数を確認できるメモ。データは端末の中にだけ保存します。">
+<meta name="theme-color" content="#f5f4f0">
+<meta name="apple-mobile-web-app-title" content="誕生日メモ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   :root {
     --bg: #f5f4f0;
@@ -898,6 +904,11 @@ var BirthdayCore = (function () {
   birthInput.max = deathInput.max = C.formatYMD(today());
 
   render();
+
+  // オフラインでも開けるようにする（http(s) で開いたときだけ）
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register("sw.js").catch(function () { /* 使えなくてもアプリは動く */ });
+  }
 })();
 </script>
 </body>
