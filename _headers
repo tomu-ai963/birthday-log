@@ -1,0 +1,9 @@
+# すべてのページに付けるセキュリティヘッダー（Cloudflare Workers の静的アセット配信が読む）
+# これはテンプレート。差し込み口（二重波かっこの INLINE_SCRIPT_HASHES / INLINE_STYLE_HASHES）は tools/build-site.mjs が
+# index.html のインラインの script / style のハッシュに置き換えて dist/_headers に書く（このファイルを直接配信はしない）。
+# 外部への通信はしない（データは端末の localStorage だけ）。書き出しは blob: の URL をダウンロードする。
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' {{INLINE_SCRIPT_HASHES}}; style-src 'self' {{INLINE_STYLE_HASHES}}; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
