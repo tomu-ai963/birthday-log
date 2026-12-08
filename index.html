@@ -9,13 +9,13 @@
     --bg: #f5f4f0;
     --card: #ffffff;
     --text: #2c2a26;
-    --sub: #79736b;
+    --sub: #6b655d;
     --line: #e3e0d8;
-    --accent: #e0674f;
-    --accent-dark: #c4543d;
-    --human: #4a7fb5;
-    --pet: #b57a3c;
-    --other: #6f8a55;
+    --accent: #c0503a;
+    --accent-dark: #a8402c;
+    --human: #3f6fa0;
+    --pet: #8f5f2c;
+    --other: #5a7244;
     --memorial: #6b7080;
   }
   * { box-sizing: border-box; }
@@ -79,6 +79,7 @@
   }
   .btn-add {
     width: 100%;
+    min-height: 44px;
     padding: 12px;
     font-size: 15px;
     font-family: inherit;
@@ -90,9 +91,10 @@
     cursor: pointer;
   }
   .btn-add:active { background: var(--accent-dark); }
-  .btn-cancel {
+  .btn-cancel,
+  .btn-sub {
     width: 100%;
-    margin-top: 8px;
+    min-height: 44px;
     padding: 10px;
     font-size: 14px;
     font-family: inherit;
@@ -102,6 +104,10 @@
     border-radius: 8px;
     cursor: pointer;
   }
+  .btn-cancel { margin-top: 8px; }
+  .btn-sub { color: var(--text); }
+  .btn-cancel:active,
+  .btn-sub:active { background: #f0eeea; }
   .msg {
     font-size: 12px;
     color: var(--accent-dark);
@@ -129,7 +135,7 @@
   li.today {
     border-color: var(--accent);
     background: #fff6f3;
-    box-shadow: 0 0 0 2px rgba(224,103,79,0.18);
+    box-shadow: 0 0 0 2px rgba(192,80,58,0.18);
   }
   li.memorial-today {
     border-color: var(--memorial);
@@ -191,13 +197,15 @@
     gap: 6px;
   }
   .btn-del {
-    font-size: 12px;
+    min-width: 52px;
+    min-height: 44px;
+    font-size: 13px;
     font-family: inherit;
     color: var(--sub);
     background: #fff;
     border: 1px solid var(--line);
     border-radius: 6px;
-    padding: 6px 9px;
+    padding: 0 12px;
     cursor: pointer;
   }
   .btn-del:active { background: #f0eeea; }
@@ -208,6 +216,16 @@
     padding: 24px 8px;
     border: 1px dashed var(--line);
     border-radius: 10px;
+  }
+  .backup { margin-top: 24px; }
+  .note {
+    font-size: 12px;
+    color: var(--sub);
+    margin: 0 0 10px;
+  }
+  .backup-buttons {
+    display: flex;
+    gap: 8px;
   }
   footer {
     font-size: 11px;
@@ -251,21 +269,283 @@
     </div>
     <button type="button" class="btn-add" id="add">登録する</button>
     <button type="button" class="btn-cancel" id="cancel" hidden>編集をやめる</button>
-    <p class="msg" id="msg"></p>
+    <p class="msg" id="msg" role="status" aria-live="polite"></p>
   </div>
 
   <h2 id="heading">登録一覧（次の誕生日・命日が近い順）</h2>
   <ul id="list"></ul>
   <div class="empty" id="empty">まだ登録がありません。上のフォームから追加してください。</div>
 
+  <section class="card backup" aria-labelledby="backupHeading">
+    <h2 id="backupHeading">バックアップ</h2>
+    <p class="note">機種変更やブラウザのデータ消去に備えて、ときどき書き出してファイルを保存しておいてください。</p>
+    <div class="backup-buttons">
+      <button type="button" class="btn-sub" id="exportBtn">書き出す</button>
+      <button type="button" class="btn-sub" id="importBtn">読み込む</button>
+    </div>
+    <input type="file" id="importFile" accept=".json,application/json" hidden>
+    <p class="msg" id="backupMsg" role="status" aria-live="polite"></p>
+  </section>
+
   <footer>データはこの端末のブラウザ（localStorage）にのみ保存されます。</footer>
 </div>
+
+<script id="core">
+/*
+ * BirthdayCore: 日付計算と登録データの検証。DOM には触れない。
+ * tests/core.test.mjs がこのブロックを抜き出して Node で実行するので、
+ * ブラウザ専用の API（document / localStorage など）をここで使わないこと。
+ */
+var BirthdayCore = (function () {
+  "use strict";
+
+  var MIN_YEAR = 1900;
+  var NAME_MAX = 40;
+  var KIND_LABEL_MAX = 10;
+  var BACKUP_MAX_CHARS = 1000000;
+  var BACKUP_MAX_ENTRIES = 5000;
+  var ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/;
+  var KINDS = { human: true, pet: true, other: true };
+
+  function isLeapYear(y) {
+    return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  }
+
+  // "YYYY-MM-DD" を { year, month, day } に。実在しない日付・形式違いは null。
+  function parseDate(str) {
+    if (typeof str !== "string") { return null; }
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+    if (!m) { return null; }
+    var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    var probe = new Date(y, mo - 1, d);
+    if (probe.getFullYear() !== y || probe.getMonth() !== mo - 1 || probe.getDate() !== d) {
+      return null;
+    }
+    return { year: y, month: mo, day: d };
+  }
+
+  function toDate(p) {
+    return new Date(p.year, p.month - 1, p.day);
+  }
+
+  function formatYMD(date) {
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+    return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+  }
+
+  // その年の誕生日・命日。2/29 はうるう年以外は 2/28 として扱う。
+  function occurrenceIn(md, year) {
+    var day = md.day;
+    if (md.month === 2 && md.day === 29 && !isLeapYear(year)) {
+      day = 28;
+    }
+    return new Date(year, md.month - 1, day);
+  }
+
+  // base 以降で最初に来る記念日。minYear を渡すとその年より前は数えない（命日は亡くなった翌年から）。
+  function nextAnniversary(md, base, minYear) {
+    var year = Math.max(base.getFullYear(), minYear || 0);
+    var date = occurrenceIn(md, year);
+    if (date.getTime() < base.getTime()) {
+      year += 1;
+      date = occurrenceIn(md, year);
+    }
+    var days = Math.round((date.getTime() - base.getTime()) / 86400000);
+    return {
+      date: date,
+      year: year,
+      days: days,
+      age: year - md.year,
+      shifted: (md.month === 2 && md.day === 29 && !isLeapYear(year))
+    };
+  }
+
+  // 亡くなったときの満年齢
+  function ageAt(birth, death) {
+    var age = death.year - birth.year;
+    if (toDate(death).getTime() < occurrenceIn(birth, death.year).getTime()) { age -= 1; }
+    return age;
+  }
+
+  // 2/29 の記念日を 2/28 にずらして表示するときの注記。ずらさないときは ""。
+  function shiftNote(next, nextDeath) {
+    var years = [];
+    if (next && next.shifted) { years.push(next.year); }
+    if (nextDeath && nextDeath.shifted && years.indexOf(nextDeath.year) === -1) {
+      years.push(nextDeath.year);
+    }
+    if (years.length === 0) { return ""; }
+    return "（" + years.join("年・") + "年は2月28日に表示）";
+  }
+
+  function makeId() {
+    return String(Date.now()) + "-" + Math.random().toString(36).slice(2, 8);
+  }
+
+  function fail(field, message) {
+    return { error: { field: field, message: message } };
+  }
+
+  /*
+   * 登録内容を検証して、保存する形に整える。フォームからの登録と、バックアップの読み込みの両方で使う。
+   * 成功: { entry }   失敗: { error: { field, message } }
+   * 未知のプロパティは捨てる（必要な項目だけを新しいオブジェクトに写す）。
+   */
+  function validateEntry(input, base) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return fail("", "データの形式が正しくありません。");
+    }
+    if (typeof input.name !== "string" || input.name.trim() === "") {
+      return fail("name", "名前を入力してください。");
+    }
+    var name = input.name.trim();
+    if (name.length > NAME_MAX) {
+      return fail("name", "名前は" + NAME_MAX + "文字以内にしてください。");
+    }
+
+    var birth = parseDate(input.birth);
+    if (!birth || birth.year < MIN_YEAR) {
+      return fail("birth", "誕生日を正しく入力してください。");
+    }
+    if (toDate(birth).getTime() > base.getTime()) {
+      return fail("birth", "未来の日付は登録できません。");
+    }
+
+    var hasDeath = input.death !== undefined && input.death !== null && input.death !== "";
+    var death = null;
+    if (hasDeath) {
+      death = parseDate(input.death);
+      if (!death || death.year < MIN_YEAR) {
+        return fail("death", "命日を正しく入力してください。");
+      }
+      if (toDate(death).getTime() > base.getTime()) {
+        return fail("death", "未来の日付は登録できません。");
+      }
+      // 生まれた日に亡くなった場合もあるので、同じ日は通す
+      if (toDate(death).getTime() < toDate(birth).getTime()) {
+        return fail("death", "命日は誕生日以降の日付にしてください。");
+      }
+    }
+
+    var kind = typeof input.kind === "string" && KINDS[input.kind] === true ? input.kind : "human";
+    var label = "";
+    if (kind === "other") {
+      label = typeof input.kindLabel === "string" ? input.kindLabel.trim() : "";
+      if (label === "") {
+        return fail("kindOther", "種別を入力してください。");
+      }
+      if (label.length > KIND_LABEL_MAX) {
+        return fail("kindOther", "種別は" + KIND_LABEL_MAX + "文字以内にしてください。");
+      }
+    }
+
+    var entry = {
+      id: typeof input.id === "string" && ID_PATTERN.test(input.id) ? input.id : makeId(),
+      name: name,
+      birth: input.birth,
+      kind: kind
+    };
+    if (death) { entry.death = input.death; }
+    if (kind === "other") { entry.kindLabel = label; }
+    return { entry: entry };
+  }
+
+  function buildBackup(entries, now) {
+    return {
+      app: "birthday-log",
+      version: 1,
+      exportedAt: now.toISOString(),
+      entries: entries
+    };
+  }
+
+  /*
+   * バックアップファイルの中身（文字列）を読み、検証済みのエントリだけを返す。
+   * ファイル全体が読めないときは Error を投げる。個々のエントリの不備は skipped に数える。
+   */
+  function parseBackup(text, base) {
+    if (typeof text !== "string" || text.length > BACKUP_MAX_CHARS) {
+      throw new Error("ファイルが大きすぎます。");
+    }
+    var data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw new Error("ファイルを読み取れませんでした（JSON形式ではありません）。");
+    }
+    var list;
+    if (Array.isArray(data)) {
+      list = data;
+    } else if (data && typeof data === "object" && data.app === "birthday-log" && Array.isArray(data.entries)) {
+      list = data.entries;
+    } else {
+      throw new Error("誕生日メモのバックアップファイルではありません。");
+    }
+    if (list.length > BACKUP_MAX_ENTRIES) {
+      throw new Error("件数が多すぎます（" + BACKUP_MAX_ENTRIES + "件まで）。");
+    }
+
+    var entries = [];
+    var seen = {};
+    var skipped = 0;
+    for (var i = 0; i < list.length; i++) {
+      var result = validateEntry(list[i], base);
+      if (result.error) { skipped += 1; continue; }
+      var entry = result.entry;
+      // 同じファイルの中で ID が重複していたら、別の ID を振り直す
+      while (Object.prototype.hasOwnProperty.call(seen, entry.id)) { entry.id = makeId(); }
+      seen[entry.id] = true;
+      entries.push(entry);
+    }
+    return { entries: entries, skipped: skipped };
+  }
+
+  // 既存の並びを保ったまま、同じ ID は読み込んだ内容で上書きし、新しい ID は末尾に足す。
+  function mergeEntries(existing, incoming) {
+    var index = {};
+    var result = existing.slice();
+    for (var i = 0; i < result.length; i++) {
+      if (result[i] && typeof result[i].id === "string") { index[result[i].id] = i; }
+    }
+    var added = 0, updated = 0;
+    for (var j = 0; j < incoming.length; j++) {
+      var e = incoming[j];
+      if (Object.prototype.hasOwnProperty.call(index, e.id)) {
+        result[index[e.id]] = e;
+        updated += 1;
+      } else {
+        index[e.id] = result.length;
+        result.push(e);
+        added += 1;
+      }
+    }
+    return { entries: result, added: added, updated: updated };
+  }
+
+  return {
+    isLeapYear: isLeapYear,
+    parseDate: parseDate,
+    toDate: toDate,
+    formatYMD: formatYMD,
+    occurrenceIn: occurrenceIn,
+    nextAnniversary: nextAnniversary,
+    ageAt: ageAt,
+    shiftNote: shiftNote,
+    validateEntry: validateEntry,
+    buildBackup: buildBackup,
+    parseBackup: parseBackup,
+    mergeEntries: mergeEntries
+  };
+})();
+</script>
 
 <script>
 (function () {
   "use strict";
 
+  var C = BirthdayCore;
   var STORAGE_KEY = "birthday-log.entries.v1";
+  var IMPORT_MAX_BYTES = 1000000;
 
   var nameInput = document.getElementById("name");
   var birthInput = document.getElementById("birth");
@@ -278,6 +558,17 @@
   var msgEl = document.getElementById("msg");
   var listEl = document.getElementById("list");
   var emptyEl = document.getElementById("empty");
+  var exportButton = document.getElementById("exportBtn");
+  var importButton = document.getElementById("importBtn");
+  var importFile = document.getElementById("importFile");
+  var backupMsgEl = document.getElementById("backupMsg");
+
+  var fieldInputs = {
+    name: nameInput,
+    birth: birthInput,
+    death: deathInput,
+    kindOther: kindOtherInput
+  };
 
   /* ---------- 保存 ---------- */
 
@@ -301,65 +592,9 @@
     }
   }
 
-  /* ---------- 日付計算 ---------- */
-
-  function isLeapYear(y) {
-    return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-  }
-
   function today() {
     var n = new Date();
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
-  }
-
-  function parseBirth(str) {
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || ""));
-    if (!m) { return null; }
-    var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
-    var probe = new Date(y, mo - 1, d);
-    if (probe.getFullYear() !== y || probe.getMonth() !== mo - 1 || probe.getDate() !== d) {
-      return null;
-    }
-    return { year: y, month: mo, day: d };
-  }
-
-  // その年の誕生日・命日。2/29 はうるう年以外は 2/28 として扱う。
-  function occurrenceIn(md, year) {
-    var day = md.day;
-    if (md.month === 2 && md.day === 29 && !isLeapYear(year)) {
-      day = 28;
-    }
-    return new Date(year, md.month - 1, day);
-  }
-
-  // base 以降で最初に来る記念日。命日は亡くなった翌年以降だけを数える。
-  function nextAnniversary(md, base, minYear) {
-    var year = Math.max(base.getFullYear(), minYear || 0);
-    var date = occurrenceIn(md, year);
-    if (date.getTime() < base.getTime()) {
-      year += 1;
-      date = occurrenceIn(md, year);
-    }
-    var days = Math.round((date.getTime() - base.getTime()) / 86400000);
-    return {
-      date: date,
-      year: year,
-      days: days,
-      age: year - md.year,
-      shifted: (md.month === 2 && md.day === 29 && !isLeapYear(year))
-    };
-  }
-
-  // 亡くなったときの満年齢
-  function ageAt(birth, death) {
-    var deathDate = new Date(death.year, death.month - 1, death.day);
-    var age = death.year - birth.year;
-    if (deathDate.getTime() < occurrenceIn(birth, death.year).getTime()) { age -= 1; }
-    return age;
-  }
-
-  function toDate(p) {
-    return new Date(p.year, p.month - 1, p.day);
   }
 
   function kindLabel(e) {
@@ -388,11 +623,11 @@
     var rows = [];
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
-      var birth = parseBirth(e && e.birth);
+      var birth = C.parseDate(e && e.birth);
       if (!birth || !e.id) { continue; }
-      var death = parseBirth(e.death);
-      var next = nextAnniversary(birth, base);
-      var nextDeath = death ? nextAnniversary(death, base, death.year + 1) : null;
+      var death = C.parseDate(e.death);
+      var next = C.nextAnniversary(birth, base);
+      var nextDeath = death ? C.nextAnniversary(death, base, death.year + 1) : null;
       rows.push({
         entry: e, birth: birth, death: death, next: next, nextDeath: nextDeath,
         soonest: nextDeath ? Math.min(next.days, nextDeath.days) : next.days
@@ -432,11 +667,9 @@
       var metaText = formatJPDate(row.birth.year, row.birth.month, row.birth.day) + "生まれ";
       if (row.death) {
         metaText += "・" + formatJPDate(row.death.year, row.death.month, row.death.day) +
-          "没（" + ageAt(row.birth, row.death) + "歳）";
+          "没（" + C.ageAt(row.birth, row.death) + "歳）";
       }
-      if (row.next.shifted || (row.nextDeath && row.nextDeath.shifted)) {
-        metaText += "（今年は2月28日に表示）";
-      }
+      metaText += C.shiftNote(row.next, row.nextDeath);
       info.appendChild(makeEl("div", "meta", metaText));
 
       if (!row.death) {
@@ -463,12 +696,14 @@
       var actions = makeEl("div", "actions");
       var edit = makeEl("button", "btn-del", "編集");
       edit.type = "button";
+      edit.setAttribute("aria-label", "「" + row.entry.name + "」を編集");
       edit.addEventListener("click", function () { startEdit(row.entry); });
       var del = makeEl("button", "btn-del", "削除");
       del.type = "button";
+      del.setAttribute("aria-label", "「" + row.entry.name + "」を削除");
       del.addEventListener("click", function () {
         if (!window.confirm("「" + row.entry.name + "」を削除します。よろしいですか？")) { return; }
-        var current = loadEntries().filter(function (x) { return x.id !== row.entry.id; });
+        var current = loadEntries().filter(function (x) { return !x || x.id !== row.entry.id; });
         saveEntries(current);
         if (editingId === row.entry.id) { resetForm(); }
         render();
@@ -522,67 +757,35 @@
   }
 
   function addEntry() {
-    var name = nameInput.value.trim();
-    var birthStr = birthInput.value;
-    var deathStr = deathInput.value;
-    var kind = kindInput.value === "pet" || kindInput.value === "other" ? kindInput.value : "human";
-    var label = kindOtherInput.value.trim();
+    var result = C.validateEntry({
+      id: editingId || undefined,
+      name: nameInput.value,
+      birth: birthInput.value,
+      death: deathInput.value,
+      kind: kindInput.value,
+      kindLabel: kindOtherInput.value
+    }, today());
 
-    if (name === "") {
-      showMessage("名前を入力してください。");
-      nameInput.focus();
-      return;
-    }
-    var birth = parseBirth(birthStr);
-    if (!birth) {
-      showMessage("誕生日を正しく入力してください。");
-      birthInput.focus();
-      return;
-    }
-    var base = today();
-    if (toDate(birth).getTime() > base.getTime()) {
-      showMessage("未来の日付は登録できません。");
-      birthInput.focus();
-      return;
-    }
-    var death = null;
-    if (deathStr !== "") {
-      death = parseBirth(deathStr);
-      if (!death) {
-        showMessage("命日を正しく入力してください。");
-        deathInput.focus();
-        return;
-      }
-      if (toDate(death).getTime() > base.getTime()) {
-        showMessage("未来の日付は登録できません。");
-        deathInput.focus();
-        return;
-      }
-      if (toDate(death).getTime() < toDate(birth).getTime()) {
-        showMessage("命日は誕生日より後の日付にしてください。");
-        deathInput.focus();
-        return;
-      }
-    }
-    if (kind === "other" && label === "") {
-      showMessage("種別を入力してください。");
-      kindOtherInput.focus();
+    if (result.error) {
+      showMessage(result.error.message);
+      if (fieldInputs[result.error.field]) { fieldInputs[result.error.field].focus(); }
       return;
     }
 
+    var record = result.entry;
     var entries = loadEntries();
-    var record = {
-      id: editingId || String(Date.now()) + "-" + Math.random().toString(36).slice(2, 8),
-      name: name,
-      birth: birthStr,
-      kind: kind
-    };
-    if (death) { record.death = deathStr; }
-    if (kind === "other") { record.kindLabel = label; }
-
     var wasEditing = editingId !== null;
     if (wasEditing) {
-      entries = entries.map(function (x) { return x.id === editingId ? record : x; });
+      var found = false;
+      entries = entries.map(function (x) {
+        if (x && x.id === editingId) { found = true; return record; }
+        return x;
+      });
+      if (!found) {
+        // 別のタブなどで削除されていた場合は、黙って消さずに知らせる
+        showMessage("編集中のデータが見つかりません（別の画面で削除された可能性があります）。「編集をやめる」で戻ってください。");
+        return;
+      }
     } else {
       entries.push(record);
     }
@@ -597,6 +800,76 @@
     render();
     nameInput.focus();
   }
+
+  /* ---------- バックアップ ---------- */
+
+  function showBackupMessage(text) {
+    backupMsgEl.textContent = text;
+  }
+
+  function exportEntries() {
+    var entries = loadEntries();
+    if (entries.length === 0) {
+      showBackupMessage("書き出すデータがありません。");
+      return;
+    }
+    var json = JSON.stringify(C.buildBackup(entries, new Date()), null, 2);
+    var blob = new Blob([json], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "birthday-log-" + C.formatYMD(today()) + ".json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showBackupMessage(entries.length + "件を書き出しました。ファイルを安全な場所に保存してください。");
+  }
+
+  function importText(text) {
+    var parsed;
+    try {
+      parsed = C.parseBackup(text, today());
+    } catch (e) {
+      showBackupMessage(e.message);
+      return;
+    }
+    if (parsed.entries.length === 0) {
+      showBackupMessage("読み込めるデータがありませんでした" +
+        (parsed.skipped ? "（不正なデータ " + parsed.skipped + "件）" : "") + "。");
+      return;
+    }
+
+    var merged = C.mergeEntries(loadEntries(), parsed.entries);
+    var summary = "新規 " + merged.added + "件・上書き " + merged.updated + "件";
+    if (parsed.skipped) { summary += "・不正なため読み込まない " + parsed.skipped + "件"; }
+    if (!window.confirm("バックアップを読み込みます（" + summary + "）。\n今のデータは残し、同じデータは読み込んだ内容で上書きします。よろしいですか？")) {
+      showBackupMessage("読み込みをやめました。");
+      return;
+    }
+    if (!saveEntries(merged.entries)) {
+      showBackupMessage("保存に失敗しました。ブラウザの設定をご確認ください。");
+      return;
+    }
+    render();
+    showBackupMessage("読み込みました（" + summary + "）。");
+  }
+
+  function onImportFileChange() {
+    var file = importFile.files && importFile.files[0];
+    importFile.value = ""; // 同じファイルをもう一度選べるようにする
+    if (!file) { return; }
+    if (file.size > IMPORT_MAX_BYTES) {
+      showBackupMessage("ファイルが大きすぎます。");
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () { importText(String(reader.result)); };
+    reader.onerror = function () { showBackupMessage("ファイルを読み取れませんでした。"); };
+    reader.readAsText(file);
+  }
+
+  /* ---------- イベント ---------- */
 
   addButton.addEventListener("click", addEntry);
   cancelButton.addEventListener("click", function () {
@@ -615,12 +888,14 @@
   [nameInput, birthInput, deathInput, kindOtherInput].forEach(function (el) {
     el.addEventListener("input", function () { showMessage(""); });
   });
+  exportButton.addEventListener("click", exportEntries);
+  importButton.addEventListener("click", function () {
+    showBackupMessage("");
+    importFile.click();
+  });
+  importFile.addEventListener("change", onImportFileChange);
 
-  birthInput.max = deathInput.max = (function () {
-    var t = today();
-    function pad(n) { return n < 10 ? "0" + n : String(n); }
-    return t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate());
-  })();
+  birthInput.max = deathInput.max = C.formatYMD(today());
 
   render();
 })();
