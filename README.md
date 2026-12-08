@@ -13,7 +13,22 @@
 - スマホ幅（375px）対応
 - バックアップ: 登録データを JSON ファイルに書き出し、読み込めます。読み込みでは今のデータを残し、同じデータは上書きします（内容は検証し、不正なものは読み込みません）
 
-公開URL: https://tomu-ai963.github.io/birthday-log/
+公開URL: https://birthday-log.tomu-ai.dev/
+
+## 配信（Cloudflare Workers）
+
+静的ファイルを配信するだけの Worker です（`wrangler.jsonc`）。入口はカスタムドメインだけで、workers.dev / Preview URL は無効にしています。
+
+- `tools/build-site.mjs` が、公開するファイル（`index.html`・`manifest.webmanifest`・`sw.js`・`icons/`）だけを `dist/` に集めます。新しいファイルを公開するときは、ここの一覧に足してください
+- `_headers` は CSP などのテンプレートです。`index.html` のインラインの script / style の SHA-256 はビルドのたびに計算して `dist/_headers` に差し込むので、`index.html` を編集してもハッシュを手で直す必要はありません
+- ビルドは `wrangler dev` / `wrangler deploy` の前に自動で走ります
+
+```
+npx wrangler dev      # ローカルで確認（http://127.0.0.1:8787/）
+npx wrangler deploy   # 本番に公開
+```
+
+URL が変わると localStorage は引き継がれません（保存先はドメインごとに分かれるため）。別の URL から移るときは、元の URL で「書き出す」、新しい URL で「読み込む」を使ってください。
 
 ## テスト
 
